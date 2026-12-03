@@ -54,6 +54,7 @@ fun RadioClicRoot(vm: AppViewModel) {
             Screen.RadioSearch -> RadioSearchScreen(vm)
             Screen.About -> AboutScreen(vm)
             Screen.Add -> AddScreen(vm, snackbar)
+            Screen.History -> HistoryScreen(vm)
         }
     }
 

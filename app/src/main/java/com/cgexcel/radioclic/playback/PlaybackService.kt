@@ -26,6 +26,8 @@ import com.cgexcel.radioclic.MainActivity
 import com.cgexcel.radioclic.R
 import com.cgexcel.radioclic.data.ConfigJson
 import com.cgexcel.radioclic.data.ConfigRepository
+import com.cgexcel.radioclic.data.HistoryRepository
+import com.cgexcel.radioclic.model.HistoryEntry
 import com.cgexcel.radioclic.model.PlayItem
 import com.cgexcel.radioclic.model.Tile
 import com.cgexcel.radioclic.net.Http
@@ -54,6 +56,12 @@ class PlaybackService : MediaSessionService() {
 
     /** Temps de lecture écoulé (ms) de l'élément en cours, pour les directs à durée limitée. */
     private var elapsedOnItemMs = 0L
+
+    private val history by lazy { HistoryRepository.get(this) }
+
+    /** Dernier état connu de l'épisode en cours (mis à jour chaque seconde), pour l'historique. */
+    private var lastSnapshot: HistoryEntry? = null
+    private var ticksSinceSave = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -111,6 +119,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        saveProgress()
         LiveBuffer.stop()
         scope.cancel()
         session?.run {
@@ -156,7 +165,96 @@ class PlaybackService : MediaSessionService() {
         player.play()
     }
 
+    /** Relance un épisode de l'historique, là où l'écoute s'était arrêtée. */
+    private fun playEpisode(entry: HistoryEntry) {
+        if (!Http.isOnline(this)) {
+            AppMessages.show(this, "Pas de connexion réseau : impossible de reprendre « ${entry.show} ».")
+            return
+        }
+        saveProgress()
+        val item = MediaItem.Builder()
+            .setMediaId("history#${entry.key}")
+            .setUri(entry.audioUrl)
+            .setMediaMetadata(
+                PlaylistBuilder.episodeMetadata(
+                    show = entry.show,
+                    tileTitle = entry.tile,
+                    key = entry.key,
+                    episodeTitle = entry.episode,
+                    pubDate = entry.pubDate,
+                    image = entry.imageUrl,
+                ),
+            )
+            .build()
+        elapsedOnItemMs = 0
+        player.setMediaItems(listOf(item), 0, if (entry.resumable) entry.positionMs else 0)
+        player.prepare()
+        player.play()
+    }
+
+    /** Vitesse choisie pour les podcasts ; les directs (et reprises du direct) restent à vitesse normale. */
+    private fun applySpeed() {
+        val speed = if (isEpisode(player.currentMediaItem)) {
+            ConfigRepository.get(this).config.value?.podcastSpeed ?: 1f
+        } else {
+            1f
+        }
+        if (player.playbackParameters.speed != speed) player.setPlaybackSpeed(speed)
+    }
+
+    private fun isEpisode(item: MediaItem?): Boolean =
+        item?.mediaMetadata?.extras?.getString(PlaylistBuilder.EXTRA_EPISODE_KEY) != null
+
+    /** État actuel de l'épisode en cours, pour l'historique ; null si ce n'est pas un épisode. */
+    private fun snapshot(): HistoryEntry? {
+        val item = player.currentMediaItem ?: return null
+        val meta = item.mediaMetadata
+        val extras = meta.extras ?: return null
+        val key = extras.getString(PlaylistBuilder.EXTRA_EPISODE_KEY) ?: return null
+        val position = player.currentPosition.coerceAtLeast(0)
+        // Rien d'écouté (erreur, élément sauté tout de suite) : pas d'entrée.
+        if (position < 1_000 && history.find(key) == null) return null
+        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0
+        return HistoryEntry(
+            key = key,
+            show = meta.title?.toString().orEmpty(),
+            episode = extras.getString(PlaylistBuilder.EXTRA_EPISODE_TITLE) ?: meta.artist?.toString().orEmpty(),
+            tile = meta.albumTitle?.toString().orEmpty(),
+            imageUrl = meta.artworkUri?.toString(),
+            audioUrl = item.localConfiguration?.uri?.toString() ?: key,
+            pubDate = extras.getLong(PlaylistBuilder.EXTRA_PUB_DATE, 0L).takeIf { it > 0 },
+            durationMs = duration,
+            positionMs = position,
+            lastPlayedAt = System.currentTimeMillis(),
+            finished = duration > 0 && position >= duration - HistoryEntry.END_MARGIN_MS,
+        )
+    }
+
+    /** Enregistre où en est l'épisode en cours (ou le dernier connu). */
+    private fun saveProgress(finished: Boolean = false) {
+        val entry = (snapshot() ?: lastSnapshot) ?: return
+        history.record(if (finished) entry.copy(finished = true) else entry)
+        ticksSinceSave = 0
+    }
+
+    /** Épisode déjà commencé : reprise là où l'écoute s'était arrêtée. */
+    private fun resumeIfStarted(item: MediaItem?) {
+        val key = item?.mediaMetadata?.extras?.getString(PlaylistBuilder.EXTRA_EPISODE_KEY) ?: return
+        val entry = history.find(key)?.takeIf { it.resumable } ?: return
+        // Déjà positionné (reprise depuis l'historique) : rien à faire.
+        if (player.currentPosition > 5_000) return
+        player.seekTo(entry.positionMs)
+        AppMessages.show(this, "« ${entry.show} » repris à ${formatClock(entry.positionMs)}.")
+    }
+
+    private fun formatClock(ms: Long): String {
+        val total = ms / 1000
+        val h = total / 3600
+        return if (h > 0) "%d:%02d:%02d".format(h, (total % 3600) / 60, total % 60) else "%d:%02d".format(total / 60, total % 60)
+    }
+
     private fun stopAndClear() {
+        saveProgress()
         player.stop()
         player.clearMediaItems()
         LiveBuffer.stop()
@@ -168,6 +266,9 @@ class PlaybackService : MediaSessionService() {
             var pausedMs = 0L
             while (isActive) {
                 delay(1_000)
+                // Historique : position de l'épisode en cours, enregistrée toutes les 10 s d'écoute.
+                snapshot()?.let { lastSnapshot = it }
+                if (player.isPlaying && lastSnapshot != null && ++ticksSinceSave >= 10) saveProgress()
                 // Pause prolongée : l'enregistrement d'un direct est arrêté et ses fichiers supprimés
                 // (il reprend au direct à la relecture).
                 pausedMs = if (player.playWhenReady || !LiveBuffer.isRecording) 0 else pausedMs + 1_000
@@ -191,10 +292,23 @@ class PlaybackService : MediaSessionService() {
 
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // Épisode précédent : dernier état connu, terminé s'il est allé jusqu'au bout.
+            lastSnapshot?.let { previous ->
+                val done = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+                history.record(if (done) previous.copy(finished = true) else previous)
+            }
+            lastSnapshot = null
+            ticksSinceSave = 0
+            applySpeed()
+            resumeIfStarted(mediaItem)
             elapsedOnItemMs = 0
             // L'enregistrement ne sert qu'au direct en cours : libéré dès qu'on passe à autre chose.
             val uri = mediaItem?.localConfiguration?.uri
             if (uri == null || !LiveBuffer.handles(uri)) LiveBuffer.stop()
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (!isPlaying) saveProgress()
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -217,7 +331,11 @@ class PlaybackService : MediaSessionService() {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) applyPendingShift()
-            if (playbackState == Player.STATE_ENDED) stopAndClear()
+            if (playbackState == Player.STATE_ENDED) {
+                saveProgress(finished = true)
+                lastSnapshot = null
+                stopAndClear()
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -333,6 +451,7 @@ class PlaybackService : MediaSessionService() {
             val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                 .add(SessionCommand(CMD_PLAY_TILE, Bundle.EMPTY))
                 .add(SessionCommand(CMD_LIVE_SHIFT, Bundle.EMPTY))
+                .add(SessionCommand(CMD_PLAY_EPISODE, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -347,6 +466,14 @@ class PlaybackService : MediaSessionService() {
         ): ListenableFuture<SessionResult> {
             if (customCommand.customAction == CMD_LIVE_SHIFT) {
                 shiftToBuffer(args.getLong(KEY_BEHIND_MS, 0L).coerceAtLeast(0))
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            if (customCommand.customAction == CMD_PLAY_EPISODE) {
+                val entry = args.getString(KEY_EPISODE_JSON)?.let {
+                    runCatching { ConfigJson.decodeFromString(HistoryEntry.serializer(), it) }.getOrNull()
+                } ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE))
+                loadJob?.cancel()
+                playEpisode(entry)
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             if (customCommand.customAction != CMD_PLAY_TILE) {
@@ -379,6 +506,10 @@ class PlaybackService : MediaSessionService() {
         const val CMD_LIVE_SHIFT = "com.cgexcel.radioclic.LIVE_SHIFT"
         const val KEY_BEHIND_MS = "behindMs"
         const val KEY_TILE_JSON = "tile"
+
+        /** Commande personnalisée : relancer un épisode de l'historique (JSON dans KEY_EPISODE_JSON). */
+        const val CMD_PLAY_EPISODE = "com.cgexcel.radioclic.PLAY_EPISODE"
+        const val KEY_EPISODE_JSON = "episode"
 
         /** Pause au-delà de laquelle l'enregistrement d'un direct est abandonné. */
         private const val MAX_BUFFER_PAUSE_MS = 30L * 60 * 1000

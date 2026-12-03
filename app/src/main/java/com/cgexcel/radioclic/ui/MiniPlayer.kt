@@ -4,6 +4,7 @@
 package com.cgexcel.radioclic.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +23,8 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,7 +54,12 @@ import com.cgexcel.radioclic.playback.PlayerUiState
 
 /** Mini-lecteur en bas de l'écran principal : titre, chrono, barre de temps et commandes. */
 @Composable
-fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, seekSeconds: Int) {
+fun MiniPlayer(
+    state: PlayerUiState,
+    player: PlayerConnection,
+    seekSeconds: Int,
+    onSpeedChange: (Float) -> Unit = {},
+) {
     if (!state.hasMedia && state.loadingTile == null) return
     val stepMs = seekSeconds * 1000L
     Surface(tonalElevation = 6.dp, shadowElevation = 8.dp) {
@@ -117,7 +127,7 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, seekSeconds: Int)
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                 )
             } else if (canSeek) {
-                TimeBar(state, player)
+                TimeBar(state, player, onSpeedChange)
             }
 
             Row(
@@ -154,7 +164,7 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, seekSeconds: Int)
 
 /** Chrono et barre de temps ; pour un direct, l'avance prise sur le direct et un retour au direct. */
 @Composable
-private fun TimeBar(state: PlayerUiState, player: PlayerConnection) {
+private fun TimeBar(state: PlayerUiState, player: PlayerConnection, onSpeedChange: (Float) -> Unit) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val duration = state.durationMs.toFloat()
     val shown = dragging ?: state.positionMs.toFloat().coerceIn(0f, duration)
@@ -189,9 +199,52 @@ private fun TimeBar(state: PlayerUiState, player: PlayerConnection) {
             }
         } else {
             Text(formatTime(shown.toLong()), style = tabular, modifier = Modifier.weight(1f))
+            if (state.isEpisode) {
+                SpeedChip(state.speed, onSpeedChange)
+                Spacer(Modifier.width(12.dp))
+            }
             Text("−" + formatTime((duration - shown).toLong()), style = tabular)
             Spacer(Modifier.width(12.dp))
             Text(formatTime(duration.toLong()), style = tabular)
+        }
+    }
+}
+
+/** Vitesses proposées pour les podcasts. */
+val PodcastSpeeds = listOf(0.8f, 1f, 1.2f, 1.5f, 1.75f, 2f)
+
+/** « 1× », « 1,5× », « 1,75× ». */
+fun formatSpeed(speed: Float): String {
+    val rounded = Math.round(speed * 100) / 100.0
+    val text = if (rounded % 1.0 == 0.0) "%d".format(rounded.toInt()) else "%s".format(rounded).trimEnd('0')
+    return text.replace('.', ',') + "×"
+}
+
+/** Vitesse de lecture d'un podcast : appui pour choisir dans la liste. */
+@Composable
+private fun SpeedChip(speed: Float, onSpeedChange: (Float) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        AssistChip(
+            onClick = { open = true },
+            label = { Text(formatSpeed(speed), fontWeight = if (speed != 1f) FontWeight.Bold else null) },
+            modifier = Modifier.semantics { contentDescription = "Vitesse de lecture : ${formatSpeed(speed)}" },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            PodcastSpeeds.forEach { choice ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            formatSpeed(choice) + if (choice == 1f) " (normale)" else "",
+                            fontWeight = if (choice == speed) FontWeight.Bold else null,
+                        )
+                    },
+                    onClick = {
+                        open = false
+                        onSpeedChange(choice)
+                    },
+                )
+            }
         }
     }
 }

@@ -12,6 +12,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.cgexcel.radioclic.data.ConfigRepository
+import com.cgexcel.radioclic.data.HistoryRepository
+import com.cgexcel.radioclic.model.HistoryEntry
 import com.cgexcel.radioclic.model.AppConfig
 import com.cgexcel.radioclic.model.PlayItem
 import com.cgexcel.radioclic.model.Tile
@@ -42,6 +44,7 @@ sealed interface Screen {
     data object RadioSearch : Screen
     data object About : Screen
     data object Add : Screen
+    data object History : Screen
 }
 
 /** Destination d'un résultat de recherche : nouvelle tuile, ou tuile en cours d'édition. */
@@ -60,6 +63,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val backStack = mutableStateListOf<Screen>(Screen.Home)
     val screen: Screen get() = backStack.last()
+
+    // --- Historique d'écoute -----------------------------------------------
+
+    private val history = HistoryRepository.get(app)
+    val historyEntries: StateFlow<List<HistoryEntry>?> = history.entries
+
+    /** Reprend un épisode de l'historique et revient à l'écran principal (mini-lecteur). */
+    fun resume(entry: HistoryEntry) {
+        player.playEpisode(entry)
+        backStack.clear()
+        backStack.add(Screen.Home)
+    }
+
+    fun forget(entry: HistoryEntry) = history.remove(entry.key)
+
+    fun clearHistory() = history.clear()
+
+    /** Vitesse des podcasts : mémorisée, et appliquée tout de suite à l'épisode en cours. */
+    fun setPodcastSpeed(speed: Float) {
+        repository.update { it.copy(podcastSpeed = speed) }
+        player.applyPodcastSpeed(speed)
+    }
 
     fun navigate(screen: Screen) {
         backStack.add(screen)

@@ -19,6 +19,8 @@ Site : https://cgexcel.wordpress.com/
 - **Grille de tuiles** plein écran (1 à 4 colonnes) : titre, couleur, image ou pochette du podcast.
 - **Un appui = lecture immédiate.** Les flux RSS sont résolus en parallèle, puis lus dans l'ordre.
 - **Mini-lecteur** : élément en cours, date et heure de l'épisode, position (« 2 / 3 »), lecture/pause, précédent, suivant, stop.
+- **Vitesse de lecture des podcasts** (0,8× à 2×, voix non déformée) : touchez « 1× » à côté du chrono ; la vitesse choisie est gardée pour les épisodes suivants. Les directs restent à vitesse normale.
+- **Historique d'écoute** (icône horloge de l'écran principal) : les 50 derniers épisodes écoutés, avec l'endroit où l'écoute s'est arrêtée. Un appui reprend l'épisode à cet endroit, s'il est encore en ligne (seule l'adresse est gardée, rien n'est téléchargé). Un épisode commencé depuis une tuile reprend aussi automatiquement là où il en était.
 - **Chrono et barre de temps** pour les émissions en replay : temps écoulé / restant, curseur déplaçable, boutons reculer / avancer (15 s par défaut, réglable : 5, 10, 15, 30 ou 60 s).
 - **Retour en arrière dans les directs Radio France** (15 min par défaut, réglable jusqu'à 1 h), avec bouton « Revenir au direct ». Les autres radios en direct ne le permettent pas.
 - **Tuiles déplaçables sur l'écran principal**, comme les icônes d'Android : appui long puis glisser ; un appui long sans bouger ouvre le menu de la tuile.

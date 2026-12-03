@@ -15,6 +15,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.cgexcel.radioclic.data.ConfigJson
+import com.cgexcel.radioclic.model.HistoryEntry
 import com.cgexcel.radioclic.model.Tile
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,6 +45,9 @@ data class PlayerUiState(
     val liveBehindMs: Long = 0,
     /** Direct lu au fil de l'eau, qu'on peut faire reculer en passant sur son enregistrement. */
     val canShiftLive: Boolean = false,
+    /** Épisode de podcast (vitesse réglable, historique) plutôt qu'un direct. */
+    val isEpisode: Boolean = false,
+    val speed: Float = 1f,
 )
 
 /** Connexion de l'interface au service de lecture (MediaController). */
@@ -113,6 +117,22 @@ class PlayerConnection(context: Context) {
         result.addListener({
             if (token == loadingToken) _state.update { it.copy(loadingTile = null) }
         }, ContextCompat.getMainExecutor(appContext))
+    }
+
+    /** Relance un épisode de l'historique là où l'écoute s'était arrêtée. */
+    fun playEpisode(entry: HistoryEntry) {
+        val c = controller ?: return
+        val args = Bundle().apply {
+            putString(PlaybackService.KEY_EPISODE_JSON, ConfigJson.encodeToString(HistoryEntry.serializer(), entry))
+        }
+        c.sendCustomCommand(SessionCommand(PlaybackService.CMD_PLAY_EPISODE, Bundle.EMPTY), args)
+    }
+
+    /** Applique tout de suite la vitesse des podcasts si un épisode est en cours. */
+    fun applyPodcastSpeed(speed: Float) {
+        val c = controller ?: return
+        if (isEpisode(c)) c.setPlaybackSpeed(speed)
+        refresh()
     }
 
     fun togglePlayPause() {
@@ -200,6 +220,9 @@ class PlayerConnection(context: Context) {
         controller = null
     }
 
+    private fun isEpisode(c: MediaController): Boolean =
+        c.currentMediaItem?.mediaMetadata?.extras?.getString(PlaylistBuilder.EXTRA_EPISODE_KEY) != null
+
     /** Vrai direct (pas un créneau passé repris du direct). */
     private fun isRealLive(c: MediaController): Boolean =
         c.isCurrentMediaItemLive &&
@@ -258,6 +281,8 @@ class PlayerConnection(context: Context) {
                 isSeekable = c.isCurrentMediaItemSeekable,
                 liveBehindMs = if (isRealLive(c) || isTee(c)) currentBehind() else 0,
                 canShiftLive = isTee(c),
+                isEpisode = isEpisode(c),
+                speed = c.playbackParameters.speed,
             )
         }
     }
