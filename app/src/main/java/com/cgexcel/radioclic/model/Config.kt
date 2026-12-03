@@ -21,6 +21,8 @@ data class AppConfig(
     val seekSeconds: Int = 15,
     /** Retour possible dans le passé pendant un direct (enregistrement local hors Radio France), en minutes (0 : désactivé). */
     val liveRewindMinutes: Int = 15,
+    /** Vitesse de lecture des podcasts (1 = normale) ; les directs restent toujours à vitesse normale. */
+    val podcastSpeed: Float = 1f,
     val tiles: List<Tile> = emptyList(),
 ) {
     companion object {

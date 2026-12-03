@@ -57,6 +57,39 @@ object PlaylistBuilder {
         val day: LocalDate? = null,
     )
 
+    /** Clés des extras d'un épisode de podcast (historique d'écoute). */
+    const val EXTRA_EPISODE_KEY = "radioclic.episodeKey"
+    const val EXTRA_EPISODE_TITLE = "radioclic.episodeTitle"
+    const val EXTRA_PUB_DATE = "radioclic.pubDate"
+
+    /** Métadonnées d'un épisode de podcast, communes aux tuiles et à l'historique. */
+    fun episodeMetadata(
+        show: String,
+        tileTitle: String,
+        key: String,
+        episodeTitle: String,
+        pubDate: Long?,
+        image: String?,
+    ): MediaMetadata {
+        // La date et l'heure de l'épisode sont toujours affichées, quand le flux les donne.
+        val dated = pubDate?.let { "${shortDate(it)} · $episodeTitle" } ?: episodeTitle
+        return MediaMetadata.Builder()
+            .setTitle(show)
+            .setArtist(dated)
+            .setAlbumTitle(tileTitle)
+            .setArtworkUri(image?.let(Uri::parse))
+            .setIsPlayable(true)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
+            .setExtras(
+                Bundle().apply {
+                    putString(EXTRA_EPISODE_KEY, key)
+                    putString(EXTRA_EPISODE_TITLE, episodeTitle)
+                    pubDate?.let { putLong(EXTRA_PUB_DATE, it) }
+                },
+            )
+            .build()
+    }
+
     /** Clé des extras : élément repris dans le direct (créneau passé, pas un vrai direct). */
     const val EXTRA_REPLAY = "radioclic.replay"
 
@@ -141,16 +174,14 @@ object PlaylistBuilder {
         if (past == null && item.onlyToday && !isToday(episode.pubDate)) {
             return Resolved.Skipped("« $label » pas encore en ligne")
         }
-        // La date et l'heure de l'épisode sont toujours affichées, quand le flux les donne.
-        val dated = episode.pubDate?.let { "${shortDate(it)} · ${episode.title}" } ?: episode.title
-        val metadata = MediaMetadata.Builder()
-            .setTitle(label)
-            .setArtist(dated)
-            .setAlbumTitle(tile.title)
-            .setArtworkUri((episode.imageUrl ?: item.imageUrl ?: feed.imageUrl)?.let(Uri::parse))
-            .setIsPlayable(true)
-            .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
-            .build()
+        val metadata = episodeMetadata(
+            show = label,
+            tileTitle = tile.title,
+            key = episode.audioUrl,
+            episodeTitle = episode.title,
+            pubDate = episode.pubDate,
+            image = episode.imageUrl ?: item.imageUrl ?: feed.imageUrl,
+        )
         return Resolved.Ok(
             MediaItem.Builder()
                 .setMediaId("${item.id}#$index")

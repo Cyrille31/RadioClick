@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
@@ -82,13 +83,16 @@ fun HomeScreen(vm: AppViewModel, config: AppConfig, snackbar: SnackbarHostState)
                     IconButton(onClick = { vm.openAdd(AddMode.NewTile) }) {
                         Icon(Icons.Filled.Add, contentDescription = "Ajouter une émission ou une radio")
                     }
+                    IconButton(onClick = { vm.navigate(Screen.History) }) {
+                        Icon(Icons.Filled.History, contentDescription = "Historique d'écoute")
+                    }
                     IconButton(onClick = { vm.navigate(Screen.Settings) }) {
                         Icon(Icons.Filled.Settings, contentDescription = "Paramétrage")
                     }
                 },
             )
         },
-        bottomBar = { MiniPlayer(playerState, vm.player, config.seekSeconds) },
+        bottomBar = { MiniPlayer(playerState, vm.player, config.seekSeconds, onSpeedChange = vm::setPodcastSpeed) },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         if (config.tiles.isEmpty()) {
