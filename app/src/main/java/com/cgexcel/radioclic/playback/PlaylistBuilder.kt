@@ -40,6 +40,9 @@ object PlaylistBuilder {
     const val EXTRA_LIVE_ITEM_ID = "radioclic.liveItemId"
     const val EXTRA_STATION_NAME = "radioclic.stationName"
 
+    /** Clé des extras d'un direct Radio France : station (« franceinter »), pour afficher ce qui passe. */
+    const val EXTRA_RF_STATION = "radioclic.rfStation"
+
     class Result(val mediaItems: List<MediaItem>, val messages: List<String>)
 
     private sealed class Resolved {
@@ -250,6 +253,7 @@ object PlaylistBuilder {
             else -> direct!!
         }
         val extras = Bundle()
+        hls?.let(NowPlaying::stationOfHls)?.let { extras.putString(EXTRA_RF_STATION, it) }
         item.maxMinutes?.takeIf { it > 0 }?.let { extras.putLong(EXTRA_MAX_DURATION_MS, it * 60_000L) }
         if (buffered) extras.putString(EXTRA_BUFFER_URL, LiveBuffer.playlistUrl(direct!!, rewind))
         if (hls == null && !buffered) {

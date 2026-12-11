@@ -59,6 +59,16 @@ class PlaybackService : MediaSessionService() {
 
     private val history by lazy { HistoryRepository.get(this) }
 
+    /** Identifiant de l'élément en cours : une simple mise à jour de ses textes n'est pas un changement d'élément. */
+    private var lastMediaId: String? = null
+
+    /** Mise à jour périodique de « ce qui passe » sur un direct Radio France. */
+    private var nowPlayingJob: Job? = null
+
+    /** Lecteur de remplacement pendant une publicité signalée (musique FIP). */
+    private var filler: ExoPlayer? = null
+    private var adEndJob: Job? = null
+
     /** Dernier état connu de l'épisode en cours (mis à jour chaque seconde), pour l'historique. */
     private var lastSnapshot: HistoryEntry? = null
     private var ticksSinceSave = 0
@@ -107,6 +117,9 @@ class PlaybackService : MediaSessionService() {
         )
 
         startDurationWatcher()
+
+        // Titres et publicités signalés dans le flux d'un direct enregistré au fil de l'eau.
+        LiveBuffer.onIcy = { src, raw -> scope.launch { onRecorderIcy(src, raw) } }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -119,6 +132,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        LiveBuffer.onIcy = null
+        endAdBreak()
+        filler?.release()
+        filler = null
         saveProgress()
         LiveBuffer.stop()
         scope.cancel()
@@ -254,6 +271,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun stopAndClear() {
+        endAdBreak()
+        nowPlayingJob?.cancel()
         saveProgress()
         player.stop()
         player.clearMediaItems()
@@ -292,16 +311,23 @@ class PlaybackService : MediaSessionService() {
 
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            // Épisode précédent : dernier état connu, terminé s'il est allé jusqu'au bout.
-            lastSnapshot?.let { previous ->
-                val done = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
-                history.record(if (done) previous.copy(finished = true) else previous)
+            // Même élément (textes « en ce moment » mis à jour, passage sur l'enregistrement) : on continue.
+            val same = mediaItem != null && mediaItem.mediaId == lastMediaId
+            lastMediaId = mediaItem?.mediaId
+            if (!same) {
+                // Épisode précédent : dernier état connu, terminé s'il est allé jusqu'au bout.
+                lastSnapshot?.let { previous ->
+                    val done = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+                    history.record(if (done) previous.copy(finished = true) else previous)
+                }
+                lastSnapshot = null
+                ticksSinceSave = 0
+                applySpeed()
+                resumeIfStarted(mediaItem)
+                elapsedOnItemMs = 0
+                endAdBreak()
+                startNowPlaying(mediaItem)
             }
-            lastSnapshot = null
-            ticksSinceSave = 0
-            applySpeed()
-            resumeIfStarted(mediaItem)
-            elapsedOnItemMs = 0
             // L'enregistrement ne sert qu'au direct en cours : libéré dès qu'on passe à autre chose.
             val uri = mediaItem?.localConfiguration?.uri
             if (uri == null || !LiveBuffer.handles(uri)) LiveBuffer.stop()
@@ -311,7 +337,17 @@ class PlaybackService : MediaSessionService() {
             if (!isPlaying) saveProgress()
         }
 
+        override fun onMetadata(metadata: androidx.media3.common.Metadata) {
+            // Direct lu directement (sans enregistrement) : métadonnées ICY fournies par le lecteur, à l'heure.
+            for (i in 0 until metadata.length()) {
+                val entry = metadata.get(i) as? androidx.media3.extractor.metadata.icy.IcyInfo ?: continue
+                val raw = String(entry.rawMetadata, Charsets.UTF_8).ifBlank { "StreamTitle='${entry.title.orEmpty()}';" }
+                handleIcy(NowPlaying.parseIcy(raw), lagMs = 0)
+            }
+        }
+
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady) endAdBreak()
             // Pause sur un direct lu au fil de l'eau : à la reprise, on repart d'où l'on s'était arrêté.
             val extras = player.currentMediaItem?.mediaMetadata?.extras
             if (extras?.getString(PlaylistBuilder.EXTRA_BUFFER_URL) == null) {
@@ -348,6 +384,97 @@ class PlaybackService : MediaSessionService() {
             if (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && tryRepair()) return
             skipAfterError(error)
         }
+    }
+
+    // --- En ce moment / publicités des directs ------------------------------
+
+    /** Bloc ICY reçu par l'enregistrement : utile seulement si l'on écoute ce flux au direct. */
+    private fun onRecorderIcy(src: String, raw: String) {
+        val uri = player.currentMediaItem?.localConfiguration?.uri ?: return
+        if (!LiveBuffer.isTee(uri) || uri.getQueryParameter("src") != src) return
+        // Le son reçu est entendu un peu plus tard (tampon du lecteur) : on attend d'autant.
+        val lag = (player.bufferedPosition - player.currentPosition).coerceIn(0, 10_000)
+        handleIcy(NowPlaying.parseIcy(raw), lag)
+    }
+
+    private fun handleIcy(icy: NowPlaying.Icy, lagMs: Long) {
+        val mediaId = player.currentMediaItem?.mediaId
+        scope.launch {
+            if (lagMs > 0) delay(lagMs)
+            if (player.currentMediaItem?.mediaId != mediaId) return@launch
+            val ad = icy.adMs
+            if (ad != null) {
+                startAdBreak(ad)
+            } else if (icy.text != null) {
+                endAdBreak()
+                setNowPlaying(icy.text)
+            }
+        }
+    }
+
+    /** Affiche ce qui passe sur le direct (mini-lecteur, notification, écran de la voiture). */
+    private fun setNowPlaying(text: String) {
+        val item = player.currentMediaItem ?: return
+        val meta = item.mediaMetadata
+        if (meta.mediaType != androidx.media3.common.MediaMetadata.MEDIA_TYPE_RADIO_STATION) return
+        val artist = "En direct · $text"
+        if (meta.artist?.toString() == artist) return
+        player.replaceMediaItem(
+            player.currentMediaItemIndex,
+            item.buildUpon().setMediaMetadata(meta.buildUpon().setArtist(artist).build()).build(),
+        )
+    }
+
+    /** Direct Radio France : émission ou chanson en cours, mise à jour régulièrement. */
+    private fun startNowPlaying(item: MediaItem?) {
+        nowPlayingJob?.cancel()
+        val slug = item?.mediaMetadata?.extras?.getString(PlaylistBuilder.EXTRA_RF_STATION) ?: return
+        val mediaId = item.mediaId
+        nowPlayingJob = scope.launch {
+            while (isActive && player.currentMediaItem?.mediaId == mediaId) {
+                val live = runCatching { NowPlaying.radioFrance(slug) }.getOrNull()
+                live?.text?.let(::setNowPlaying)
+                delay(live?.refreshMs ?: 60_000)
+            }
+        }
+    }
+
+    /**
+     * Publicité signalée par la radio : son du direct coupé pendant sa durée, et, au choix,
+     * musique de FIP (sans publicité) à la place. Le direct continue en silence derrière.
+     */
+    private fun startAdBreak(durationMs: Long) {
+        val mode = ConfigRepository.get(this).config.value?.liveAdMode ?: "music"
+        if (mode == "off" || !player.playWhenReady) return
+        adEndJob?.cancel()
+        player.volume = 0f
+        if (mode == "music") {
+            val f = filler ?: ExoPlayer.Builder(this)
+                .setAudioAttributes(
+                    AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                    /* handleAudioFocus = */ false,
+                )
+                .build()
+                .also { filler = it }
+            if (!f.isPlaying) {
+                f.setMediaItem(MediaItem.Builder().setUri(FILLER_URL).setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8).build())
+                f.prepare()
+                f.play()
+            }
+        }
+        setNowPlaying(if (mode == "music") "publicité remplacée par FIP" else "publicité (son coupé)")
+        adEndJob = scope.launch {
+            delay(durationMs + 500)
+            endAdBreak()
+        }
+    }
+
+    private fun endAdBreak() {
+        val active = adEndJob != null
+        adEndJob?.cancel()
+        adEndJob = null
+        filler?.stop()
+        if (active) player.volume = 1f
     }
 
     /** Début de la pause d'un direct lu au fil de l'eau. */
@@ -506,6 +633,9 @@ class PlaybackService : MediaSessionService() {
         const val CMD_LIVE_SHIFT = "com.cgexcel.radioclic.LIVE_SHIFT"
         const val KEY_BEHIND_MS = "behindMs"
         const val KEY_TILE_JSON = "tile"
+
+        /** Musique jouée pendant une publicité signalée : FIP, sans publicité. */
+        private const val FILLER_URL = "https://stream.radiofrance.fr/fip/fip_hifi.m3u8?id=radiofrance"
 
         /** Commande personnalisée : relancer un épisode de l'historique (JSON dans KEY_EPISODE_JSON). */
         const val CMD_PLAY_EPISODE = "com.cgexcel.radioclic.PLAY_EPISODE"

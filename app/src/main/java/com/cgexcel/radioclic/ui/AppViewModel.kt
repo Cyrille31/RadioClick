@@ -207,6 +207,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setSkipAds(skip: Boolean) = repository.update { it.copy(skipAds = skip) }
 
+    fun setLiveAdMode(mode: String) = repository.update { it.copy(liveAdMode = mode) }
+
     fun setRoundTiles(round: Boolean) = repository.update { it.copy(roundTiles = round) }
 
     fun setColumns(columns: Int) = repository.update { it.copy(columns = columns.coerceIn(1, 4)) }
