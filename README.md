@@ -19,6 +19,8 @@ Site : https://cgexcel.wordpress.com/
 - **Grille de tuiles** plein écran (1 à 4 colonnes) : titre, couleur, image ou pochette du podcast.
 - **Un appui = lecture immédiate.** Les flux RSS sont résolus en parallèle, puis lus dans l'ordre.
 - **Mini-lecteur** : élément en cours, date et heure de l'épisode, position (« 2 / 3 »), lecture/pause, précédent, suivant, stop.
+- **« En ce moment » sur les directs**, comme sur l'écran d'un autoradio : titre de la chanson, émission ou message envoyés par la radio (Chérie FM, RTL2, Radio Classique, Skyrock, Europe 1…), et émission ou chanson en cours sur les stations Radio France. Affiché dans le mini-lecteur, la notification, l'écran de verrouillage et l'écran de la voiture (Bluetooth).
+- **Publicités signalées des directs** (Radio Classique, radios du groupe NRJ…) : remplacées pendant leur durée par la musique de FIP, ou par un silence, au choix dans le paramétrage. Les radios qui ne signalent pas leurs publicités ne sont pas concernées.
 - **Vitesse de lecture des podcasts** (0,8× à 2×, voix non déformée) : touchez « 1× » à côté du chrono ; la vitesse choisie est gardée pour les épisodes suivants. Les directs restent à vitesse normale.
 - **Historique d'écoute** (icône horloge de l'écran principal) : les 50 derniers épisodes écoutés, avec l'endroit où l'écoute s'est arrêtée. Un appui reprend l'épisode à cet endroit, s'il est encore en ligne (seule l'adresse est gardée, rien n'est téléchargé). Un épisode commencé depuis une tuile reprend aussi automatiquement là où il en était.
 - **Chrono et barre de temps** pour les émissions en replay : temps écoulé / restant, curseur déplaçable, boutons reculer / avancer (15 s par défaut, réglable : 5, 10, 15, 30 ou 60 s).

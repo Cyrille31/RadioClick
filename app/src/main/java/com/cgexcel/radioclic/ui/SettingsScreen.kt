@@ -210,6 +210,24 @@ fun SettingsScreen(vm: AppViewModel, config: AppConfig, snackbar: SnackbarHostSt
                             Switch(checked = config.skipAds, onCheckedChange = vm::setSkipAds)
                         }
                         ChoiceSetting(
+                            title = "Publicités annoncées par une radio en direct",
+                            values = listOf("music", "mute", "off"),
+                            selected = config.liveAdMode,
+                            label = {
+                                when (it) {
+                                    "music" -> "Musique FIP"
+                                    "mute" -> "Silence"
+                                    else -> "Les laisser"
+                                }
+                            },
+                            onSelect = vm::setLiveAdMode,
+                        )
+                        Text(
+                            "Certaines radios (Radio Classique, NRJ, Nostalgie…) signalent leurs publicités : " +
+                                "elles sont alors remplacées le temps de leur durée.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        ChoiceSetting(
                             title = "Boutons avancer / reculer",
                             values = listOf(5, 10, 15, 30, 60),
                             selected = config.seekSeconds,
@@ -320,12 +338,12 @@ fun SettingsScreen(vm: AppViewModel, config: AppConfig, snackbar: SnackbarHostSt
 }
 
 @Composable
-private fun ChoiceSetting(
+private fun <T> ChoiceSetting(
     title: String,
-    values: List<Int>,
-    selected: Int,
-    label: (Int) -> String,
-    onSelect: (Int) -> Unit,
+    values: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
 ) {
     Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))
     SingleChoiceSegmentedButtonRow(

@@ -33,6 +33,9 @@ import kotlin.math.ceil
 object LiveBuffer {
 
     const val SCHEME = "rcbuf"
+
+    /** Métadonnées ICY reçues pendant l'enregistrement (adresse du flux, bloc brut) ; appelé hors du fil principal. */
+    @Volatile var onIcy: ((String, String) -> Unit)? = null
     private const val SEGMENT_SEC = 2.0
     /** Segments disponibles avant de commencer la lecture. */
     private const val MIN_SEGMENTS = 3
@@ -273,7 +276,8 @@ object LiveBuffer {
             var attempts = 0
             while (!stopped) {
                 try {
-                    val newCall = streamClient.newCall(Request.Builder().url(src).build())
+                    // Métadonnées ICY demandées : titres et signalement des publicités (voir NowPlaying).
+                    val newCall = streamClient.newCall(Request.Builder().url(src).header("Icy-MetaData", "1").build())
                     synchronized(this) { call = newCall }
                     newCall.execute().use { response ->
                         if (!response.isSuccessful) throw IOException("Erreur HTTP ${response.code}")
@@ -281,12 +285,17 @@ object LiveBuffer {
                         val splitter = AudioFrames.Splitter(SEGMENT_SEC) { bytes, sec, f -> add(bytes, sec, f) }
                         val buf = ByteArray(16 * 1024)
                         attempts = 0
+                        // Une seule réception : vers le lecteur au fil de l'eau, et vers l'enregistrement.
+                        val audio: (ByteArray, Int) -> Unit = { bytes, n ->
+                            tees.forEach { it.offer(bytes, n) }
+                            splitter.feed(bytes, n)
+                        }
+                        val metaint = response.header("icy-metaint")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+                        val demuxer = metaint?.let { NowPlaying.IcyDemuxer(it, audio) { text -> onIcy?.invoke(src, text) } }
                         while (!stopped) {
                             val n = input.read(buf)
                             if (n < 0) break
-                            // Une seule réception : vers le lecteur au fil de l'eau, et vers l'enregistrement.
-                            tees.forEach { it.offer(buf, n) }
-                            splitter.feed(buf, n)
+                            if (demuxer != null) demuxer.feed(buf, n) else audio(buf, n)
                         }
                     }
                 } catch (e: IOException) {

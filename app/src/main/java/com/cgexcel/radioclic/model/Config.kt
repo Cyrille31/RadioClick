@@ -23,6 +23,8 @@ data class AppConfig(
     val liveRewindMinutes: Int = 15,
     /** Vitesse de lecture des podcasts (1 = normale) ; les directs restent toujours à vitesse normale. */
     val podcastSpeed: Float = 1f,
+    /** Publicités signalées par une radio en direct : « music » (FIP à la place), « mute » (silence) ou « off ». */
+    val liveAdMode: String = "music",
     val tiles: List<Tile> = emptyList(),
 ) {
     companion object {
