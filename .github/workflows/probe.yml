@@ -1,0 +1,63 @@
+# Temporaire : sonde (sera supprimée)
+name: Sonde recherche
+on:
+  push:
+    branches: [ 'claude/**' ]
+    paths: [ '.github/workflows/probe.yml' ]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          set +e
+          cat > icy.py <<'PY'
+          import socket,ssl,sys,time,urllib.parse,re,json,urllib.request
+          def icy(name,url,secs):
+              out=[];t0=time.time()
+              try:
+                  for _ in range(5):
+                      u=urllib.parse.urlparse(url)
+                      s=socket.create_connection((u.hostname,u.port or (443 if u.scheme=='https' else 80)),timeout=15)
+                      if u.scheme=='https': s=ssl.create_default_context().wrap_socket(s,server_hostname=u.hostname)
+                      path=(u.path or '/')+('?'+u.query if u.query else '')
+                      s.sendall(f"GET {path} HTTP/1.0\r\nHost: {u.hostname}\r\nIcy-MetaData: 1\r\nUser-Agent: RadioClic/1.0\r\n\r\n".encode())
+                      f=s.makefile('rb');status=f.readline();hdr={}
+                      while True:
+                          l=f.readline().decode('latin1').strip()
+                          if not l: break
+                          k,_,v=l.partition(':');hdr[k.lower()]=v.strip()
+                      if status.split()[1] in (b'301',b'302') and 'location' in hdr: url=hdr['location'];continue
+                      break
+                  mi=int(hdr.get('icy-metaint','0'))
+                  print(f"== {name} {status.strip()[:30]} metaint={mi} type={hdr.get('content-type')} name={hdr.get('icy-name')}",flush=True)
+                  if not mi: return
+                  last=None
+                  while time.time()-t0<secs:
+                      f.read(mi);n=f.read(1)[0]*16
+                      if n:
+                          m=f.read(n).rstrip(b'\0').decode('utf-8','replace')
+                          if m!=last: print(f"   +{int(time.time()-t0)}s {m[:300]}",flush=True);last=m
+              except Exception as e: print('  ERR',name,e)
+          import threading
+          st=json.load(open('stations.json'))
+          ths=[threading.Thread(target=icy,args=(n,u,120)) for n,u in st]
+          [t.start() for t in ths];[t.join() for t in ths]
+          PY
+          python3 - <<'PY'
+          import json,urllib.request,urllib.parse
+          names=["Radio Présence Toulouse","Radio Classique","RTL","Europe 1","RMC","Nostalgie","NRJ","Chérie FM","RTL2","Fun Radio","Skyrock","Rire et Chansons"]
+          out=[]
+          for n in names:
+              q=urllib.parse.urlencode({'name':n,'countrycode':'FR','limit':2,'hidebroken':'true','order':'clickcount','reverse':'true'})
+              r=json.load(urllib.request.urlopen('https://de1.api.radio-browser.info/json/stations/search?'+q,timeout=20))
+              r=[x for x in r if '.m3u8' not in x['url_resolved']][:1]
+              for x in r: out.append([n,x['url_resolved']])
+          json.dump(out,open('stations.json','w'));print(out)
+          PY
+          python3 icy.py
+          echo "== RF api"
+          for u in "https://www.radiofrance.fr/fip/api/live?webradio=fip" "https://www.radiofrance.fr/franceinter/api/live" "https://www.radiofrance.fr/api/v2.1/stations/fip/live" "https://api.radiofrance.fr/livemeta/live/7/transistor_musical_player"; do
+            echo "-- $u"; curl -sS -m 15 -A "Mozilla/5.0" "$u" | head -c 700; echo
+          done
+          echo "== HLS ID3"
+          curl -sS "https://stream.radiofrance.fr/fip/fip_hifi.m3u8?id=radiofrance" | grep -v '^#EXT-X-PROGRAM' | head -8
