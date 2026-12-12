@@ -52,3 +52,17 @@ class HistoryAndSpeedTest {
         assertFalse(entry.liveResumable(now))
     }
 }
+
+class StationPodcastsTest {
+    @Test
+    fun publisherMatchesTheStation() {
+        val n = com.cgexcel.radioclic.net.StationPodcasts::norm
+        val same = com.cgexcel.radioclic.net.StationPodcasts::isSameStation
+        assertEquals("radio presence toulouse", n("Radio Présence Toulouse"))
+        assertTrue(same(n("Radio Présence Toulouse"), n("Radio Présence")))
+        assertTrue(same(n("RTL"), n("RTL")))
+        assertTrue(same(n("Europe 1"), n("Europe 1")))
+        assertFalse(same(n("RTL"), n("RTL2")))
+        assertFalse(same(n("Radio Classique"), n("France Culture")))
+    }
+}

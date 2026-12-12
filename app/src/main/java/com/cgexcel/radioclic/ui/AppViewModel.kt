@@ -22,6 +22,7 @@ import com.cgexcel.radioclic.model.newId
 import com.cgexcel.radioclic.BuildConfig
 import com.cgexcel.radioclic.net.Http
 import com.cgexcel.radioclic.net.Logos
+import com.cgexcel.radioclic.net.StationPodcasts
 import com.cgexcel.radioclic.net.Updater
 import com.cgexcel.radioclic.net.toUserMessage
 import com.cgexcel.radioclic.playback.PlayerConnection
@@ -75,6 +76,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         backStack.clear()
         backStack.add(Screen.Home)
     }
+
+    /**
+     * Épisode trouvé parmi les podcasts d'une radio écoutée en direct : entrée d'historique
+     * prête à lire, avec la position déjà atteinte si l'épisode a été commencé.
+     */
+    fun historyEntryFor(found: StationPodcasts.Found, live: HistoryEntry): HistoryEntry =
+        history.find(found.episode.audioUrl) ?: HistoryEntry(
+            key = found.episode.audioUrl,
+            show = found.podcast.name,
+            episode = found.episode.title,
+            tile = live.tile.ifBlank { live.show },
+            imageUrl = found.episode.imageUrl ?: found.podcast.artwork,
+            audioUrl = found.episode.audioUrl,
+            pubDate = found.episode.pubDate,
+            durationMs = (found.episode.durationSec ?: 0) * 1000L,
+        )
 
     fun forget(entry: HistoryEntry) = history.remove(entry.key)
 
