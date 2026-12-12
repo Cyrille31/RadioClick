@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -38,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.cgexcel.radioclic.model.HistoryEntry
+import com.cgexcel.radioclic.net.StationPodcasts
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -65,6 +69,8 @@ import java.util.Locale
 fun HistoryScreen(vm: AppViewModel) {
     val entries by vm.historyEntries.collectAsStateWithLifecycle()
     var confirmClear by remember { mutableStateOf(false) }
+    /** Direct qui ne peut pas être repris à l'heure : choix parmi les émissions de la radio. */
+    var podcastsFor by remember { mutableStateOf<HistoryEntry?>(null) }
     val list = entries.orEmpty()
 
     Scaffold(
@@ -118,10 +124,31 @@ fun HistoryScreen(vm: AppViewModel) {
                 )
             }
             items(list, key = { it.key }) { entry ->
-                HistoryRow(entry, onClick = { vm.resume(entry) }, onForget = { vm.forget(entry) })
+                HistoryRow(
+                    entry,
+                    onClick = {
+                        if (entry.isLive && !entry.liveResumable()) podcastsFor = entry else vm.resume(entry)
+                    },
+                    onForget = { vm.forget(entry) },
+                )
                 HorizontalDivider()
             }
         }
+    }
+
+    podcastsFor?.let { live ->
+        StationPodcastsDialog(
+            live = live,
+            onLive = {
+                podcastsFor = null
+                vm.resume(live)
+            },
+            onEpisode = { found ->
+                podcastsFor = null
+                vm.resume(vm.historyEntryFor(found, live))
+            },
+            onDismiss = { podcastsFor = null },
+        )
     }
 
     if (confirmClear) {
@@ -176,8 +203,8 @@ private fun HistoryRow(entry: HistoryEntry, onClick: () -> Unit, onForget: () ->
             val progress = when {
                 entry.isLive && entry.liveResumable() -> "Reprise à l'heure écoutée : " + dayLabel(entry.wallClockMs)
                 entry.isLive && entry.station != null ->
-                    "Écouté " + dayLabel(entry.wallClockMs.takeIf { it > 0 } ?: entry.lastPlayedAt) + " · reprise au direct"
-                entry.isLive -> "Écouté " + dayLabel(entry.lastPlayedAt) + " · reprise au direct"
+                    "Écouté " + dayLabel(entry.wallClockMs.takeIf { it > 0 } ?: entry.lastPlayedAt) + " · direct ou podcasts"
+                entry.isLive -> "Écouté " + dayLabel(entry.lastPlayedAt) + " · direct ou podcasts"
                 entry.finished -> "Écouté en entier"
                 entry.durationMs > 0 -> "${formatTime(entry.positionMs)} / ${formatTime(entry.durationMs)}"
                 else -> "Arrêté à ${formatTime(entry.positionMs)}"
@@ -215,4 +242,83 @@ private fun dayLabel(millis: Long): String {
         today.minusDays(1) -> "hier $time"
         else -> dayFormat.format(at)
     }
+}
+
+/**
+ * Direct d'une radio qui ne garde pas ses heures passées : reprise au direct, ou une
+ * de ses émissions publiées en podcast autour de l'heure d'écoute.
+ */
+@Composable
+private fun StationPodcastsDialog(
+    live: HistoryEntry,
+    onLive: () -> Unit,
+    onEpisode: (StationPodcasts.Found) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val at = live.wallClockMs.takeIf { it > 0 } ?: live.lastPlayedAt
+    var found by remember { mutableStateOf<List<StationPodcasts.Found>?>(null) }
+    LaunchedEffect(live.key) {
+        found = runCatching { StationPodcasts.around(live.show, at) }.getOrDefault(emptyList())
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(live.show) },
+        text = {
+            Column {
+                Text(
+                    "Écouté ${dayLabel(at)}. " +
+                        (if (live.station != null) "Cette heure n'est plus disponible dans le direct : " else "Cette radio ne garde pas ses heures passées : ") +
+                        "reprenez le direct, ou une de ses émissions publiées en podcast autour de cette heure.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                val list = found
+                when {
+                    list == null -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(28.dp))
+                    }
+                    list.isEmpty() -> Text("Aucune émission de cette radio trouvée en podcast autour de cette heure.")
+                    else -> LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                        items(list, key = { it.episode.audioUrl }) { f ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onEpisode(f) }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val image = f.episode.imageUrl ?: f.podcast.artwork
+                                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.Podcasts, null)
+                                    if (image != null) {
+                                        AsyncImage(
+                                            model = image,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(6.dp)),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(f.podcast.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(f.episode.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    val details = listOfNotNull(
+                                        f.episode.pubDate?.let { "Paru " + dayLabel(it) },
+                                        f.episode.durationSec?.let { formatTime(it * 1000L) },
+                                    ).joinToString(" · ")
+                                    Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onLive) { Text("Reprendre au direct") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
+    )
 }
