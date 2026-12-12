@@ -55,4 +55,16 @@ class NowPlayingTest {
         assertArrayEquals(ByteArray(8) { 1 } + ByteArray(8) { 2 } + ByteArray(3) { 3 }, audio.toByteArray())
         assertEquals(listOf("StreamTitle='Titre';"), texts)
     }
+
+    @Test
+    fun accentsWhateverTheEncoding() {
+        val text = "StreamTitle='Été à Noël - Chérie';"
+        assertEquals(text, NowPlaying.decodeIcy(text.toByteArray(Charsets.UTF_8)))
+        assertEquals(text, NowPlaying.decodeIcy(text.toByteArray(Charsets.ISO_8859_1)))
+        // Texte UTF-8 relu en Latin-1 avant envoi (« Ã© » au lieu de « é »).
+        val doubled = String(text.toByteArray(Charsets.UTF_8), Charsets.ISO_8859_1)
+        assertEquals(text, NowPlaying.decodeIcy(doubled.toByteArray(Charsets.UTF_8)))
+        // Remplissage de fin de bloc ignoré.
+        assertEquals("StreamTitle='A';", NowPlaying.decodeIcy("StreamTitle='A';".toByteArray() + ByteArray(5)))
+    }
 }

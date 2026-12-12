@@ -36,4 +36,19 @@ class HistoryAndSpeedTest {
         assertEquals("2×", formatSpeed(2f))
         assertEquals("0,8×", formatSpeed(0.8f))
     }
+
+    @Test
+    fun liveCanBeResumedAtTheListenedTimeOnlyOnRadioFranceAndRecently() {
+        val now = 1_800_000_000_000L
+        val live = HistoryEntry(
+            key = "live:franceinter:France Inter", show = "France Inter", episode = "En direct",
+            audioUrl = "https://icecast.radiofrance.fr/franceinter-hifi.aac",
+            kind = HistoryEntry.KIND_LIVE, station = "franceinter", wallClockMs = now - 3 * 3600_000L,
+        )
+        assertTrue(live.liveResumable(now))
+        assertFalse(live.resumable)
+        assertFalse(live.copy(wallClockMs = now - 23 * 3600_000L).liveResumable(now))
+        assertFalse(live.copy(station = null).liveResumable(now))
+        assertFalse(entry.liveResumable(now))
+    }
 }

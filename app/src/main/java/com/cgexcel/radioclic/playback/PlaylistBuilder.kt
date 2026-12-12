@@ -40,6 +40,10 @@ object PlaylistBuilder {
     const val EXTRA_LIVE_ITEM_ID = "radioclic.liveItemId"
     const val EXTRA_STATION_NAME = "radioclic.stationName"
 
+    /** Clés des extras d'un direct (historique) : adresse d'origine du flux, station Radio France d'une émission reprise. */
+    const val EXTRA_LIVE_SOURCE = "radioclic.liveSource"
+    const val EXTRA_REPLAY_STATION = "radioclic.replayStation"
+
     /** Clé des extras d'un direct Radio France : station (« franceinter »), pour afficher ce qui passe. */
     const val EXTRA_RF_STATION = "radioclic.rfStation"
 
@@ -211,7 +215,12 @@ object PlaylistBuilder {
             .setArtworkUri(image?.let(Uri::parse))
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
-            .setExtras(Bundle().apply { putBoolean(EXTRA_REPLAY, true) })
+            .setExtras(
+                Bundle().apply {
+                    putBoolean(EXTRA_REPLAY, true)
+                    putString(EXTRA_REPLAY_STATION, plan.station)
+                },
+            )
             .build()
         return MediaItem.Builder()
             .setMediaId("${item.id}#$index")
@@ -253,6 +262,7 @@ object PlaylistBuilder {
             else -> direct!!
         }
         val extras = Bundle()
+        extras.putString(EXTRA_LIVE_SOURCE, original)
         hls?.let(NowPlaying::stationOfHls)?.let { extras.putString(EXTRA_RF_STATION, it) }
         item.maxMinutes?.takeIf { it > 0 }?.let { extras.putLong(EXTRA_MAX_DURATION_MS, it * 60_000L) }
         if (buffered) extras.putString(EXTRA_BUFFER_URL, LiveBuffer.playlistUrl(direct!!, rewind))

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Podcasts
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -97,7 +98,7 @@ fun HistoryScreen(vm: AppViewModel) {
                 Icon(Icons.Filled.History, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    "Les émissions que vous écoutez s'afficheront ici, pour les reprendre là où vous vous étiez arrêté.",
+                    "Les émissions et les directs que vous écoutez s'afficheront ici, pour les reprendre là où vous vous étiez arrêté.",
                     textAlign = TextAlign.Center,
                 )
             }
@@ -149,7 +150,7 @@ private fun HistoryRow(entry: HistoryEntry, onClick: () -> Unit, onForget: () ->
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Podcasts, null)
+            Icon(if (entry.isLive) Icons.Filled.Radio else Icons.Filled.Podcasts, null)
             if (entry.imageUrl != null) {
                 AsyncImage(
                     model = entry.imageUrl,
@@ -173,6 +174,10 @@ private fun HistoryRow(entry: HistoryEntry, onClick: () -> Unit, onForget: () ->
             Text(entry.episode, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val published = entry.pubDate?.let { "Paru " + dayLabel(it) }
             val progress = when {
+                entry.isLive && entry.liveResumable() -> "Reprise à l'heure écoutée : " + dayLabel(entry.wallClockMs)
+                entry.isLive && entry.station != null ->
+                    "Écouté " + dayLabel(entry.wallClockMs.takeIf { it > 0 } ?: entry.lastPlayedAt) + " · reprise au direct"
+                entry.isLive -> "Écouté " + dayLabel(entry.lastPlayedAt) + " · reprise au direct"
                 entry.finished -> "Écouté en entier"
                 entry.durationMs > 0 -> "${formatTime(entry.positionMs)} / ${formatTime(entry.durationMs)}"
                 else -> "Arrêté à ${formatTime(entry.positionMs)}"
@@ -182,7 +187,7 @@ private fun HistoryRow(entry: HistoryEntry, onClick: () -> Unit, onForget: () ->
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (!entry.finished && entry.durationMs > 0) {
+            if (!entry.isLive && !entry.finished && entry.durationMs > 0) {
                 LinearProgressIndicator(
                     progress = { (entry.positionMs.toFloat() / entry.durationMs).coerceIn(0f, 1f) },
                     modifier = Modifier

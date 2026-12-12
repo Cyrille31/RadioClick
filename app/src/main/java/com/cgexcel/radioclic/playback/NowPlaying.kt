@@ -19,6 +19,40 @@ import kotlinx.serialization.json.longOrNull
  */
 object NowPlaying {
 
+    /**
+     * Texte d'un bloc ICY : les radios l'envoient en UTF-8 ou dans l'ancien codage occidental
+     * (Latin-1 / Windows-1252) selon les serveurs. UTF-8 s'il est valide, sinon Windows-1252 ;
+     * un texte « doublement codé » (« Ã© » pour « é ») est aussi réparé.
+     */
+    fun decodeIcy(bytes: ByteArray): String {
+        val utf8 = try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        } catch (e: java.nio.charset.CharacterCodingException) {
+            null
+        }
+        val text = utf8 ?: String(bytes, java.nio.charset.Charset.forName("windows-1252"))
+        return repairDoubleEncoding(text).trimEnd('\u0000')
+    }
+
+    private val doubleEncoded = Regex("[ÂÃ][\u0080-\u00BF]")
+
+    /** « Ã©tÃ© » → « été » : texte UTF-8 relu par erreur en Latin-1 avant d'être envoyé. */
+    fun repairDoubleEncoding(text: String): String {
+        if (!doubleEncoded.containsMatchIn(text)) return text
+        if (text.any { it.code > 0xFF }) return text
+        val bytes = text.toByteArray(Charsets.ISO_8859_1)
+        return try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        } catch (e: java.nio.charset.CharacterCodingException) {
+            text
+        }
+    }
+
     /** Contenu d'un bloc ICY : texte à afficher, et durée de la publicité qui commence (ms). */
     data class Icy(val text: String?, val adMs: Long?)
 
@@ -138,7 +172,7 @@ object NowPlaying {
             meta = java.io.ByteArrayOutputStream()
             metaLeft = -1
             untilMeta = metaint
-            if (bytes.isNotEmpty()) onMeta(String(bytes, Charsets.UTF_8).trimEnd('\u0000'))
+            if (bytes.isNotEmpty()) onMeta(decodeIcy(bytes))
         }
     }
 }
