@@ -73,6 +73,9 @@ class PlaybackService : MediaSessionService() {
     private var lastSnapshot: HistoryEntry? = null
     private var ticksSinceSave = 0
 
+    /** Temps réellement écouté sur l'élément en cours (un direct n'entre dans l'historique qu'après quelques secondes). */
+    private var playedOnItemMs = 0L
+
     override fun onCreate() {
         super.onCreate()
         // Efface un éventuel enregistrement laissé par un arrêt brutal.
@@ -189,6 +192,10 @@ class PlaybackService : MediaSessionService() {
             return
         }
         saveProgress()
+        if (entry.isLive) {
+            playLiveFromHistory(entry)
+            return
+        }
         val item = MediaItem.Builder()
             .setMediaId("history#${entry.key}")
             .setUri(entry.audioUrl)
@@ -209,6 +216,62 @@ class PlaybackService : MediaSessionService() {
         player.play()
     }
 
+    /**
+     * Direct de l'historique : Radio France garde environ 24 h de direct, on reprend donc
+     * à l'heure où l'écoute s'était arrêtée ; sinon (autre radio, ou trop ancien), au direct.
+     */
+    private fun playLiveFromHistory(entry: HistoryEntry) {
+        val station = entry.station
+        if (station != null && entry.liveResumable()) {
+            // Quelques secondes avant l'arrêt, pour retrouver le fil.
+            val fromSec = entry.wallClockMs / 1000 - LIVE_RESUME_REWIND_SEC
+            val at = java.time.format.DateTimeFormatter.ofPattern("HH'h'mm", java.util.Locale.FRENCH)
+                .format(java.time.Instant.ofEpochMilli(entry.wallClockMs).atZone(java.time.ZoneId.systemDefault()))
+            val item = MediaItem.Builder()
+                .setMediaId("history#${entry.key}")
+                .setUri(LiveTimeshift.replayUrl(station, fromSec, fromSec + LIVE_RESUME_SPAN_SEC))
+                .setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+                .setMediaMetadata(
+                    androidx.media3.common.MediaMetadata.Builder()
+                        .setTitle(entry.show)
+                        .setArtist("Reprise · depuis $at")
+                        .setAlbumTitle(entry.tile)
+                        .setArtworkUri(entry.imageUrl?.let(android.net.Uri::parse))
+                        .setIsPlayable(true)
+                        .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
+                        .setExtras(
+                            Bundle().apply {
+                                putBoolean(PlaylistBuilder.EXTRA_REPLAY, true)
+                                putString(PlaylistBuilder.EXTRA_REPLAY_STATION, station)
+                                entry.audioUrl.takeIf { it.isNotBlank() }?.let { putString(PlaylistBuilder.EXTRA_LIVE_SOURCE, it) }
+                            },
+                        )
+                        .build(),
+                )
+                .build()
+            elapsedOnItemMs = 0
+            player.setMediaItems(listOf(item), 0, C.TIME_UNSET)
+            player.prepare()
+            player.play()
+            return
+        }
+        if (entry.audioUrl.isBlank()) {
+            AppMessages.show(this, "« ${entry.show} » ne peut plus être repris.")
+            return
+        }
+        AppMessages.show(
+            this,
+            if (station != null) "« ${entry.show} » : l'heure écoutée n'est plus disponible, reprise au direct."
+            else "« ${entry.show} » : cette radio ne garde pas les heures passées, reprise au direct.",
+        )
+        val tile = Tile(
+            title = entry.tile.ifBlank { entry.show },
+            items = listOf(PlayItem.Live(title = entry.show, streamUrl = entry.audioUrl, imageUrl = entry.imageUrl)),
+        )
+        loadJob?.cancel()
+        loadJob = scope.launch { playTile(tile) }
+    }
+
     /** Vitesse choisie pour les podcasts ; les directs (et reprises du direct) restent à vitesse normale. */
     private fun applySpeed() {
         val speed = if (isEpisode(player.currentMediaItem)) {
@@ -222,12 +285,12 @@ class PlaybackService : MediaSessionService() {
     private fun isEpisode(item: MediaItem?): Boolean =
         item?.mediaMetadata?.extras?.getString(PlaylistBuilder.EXTRA_EPISODE_KEY) != null
 
-    /** État actuel de l'épisode en cours, pour l'historique ; null si ce n'est pas un épisode. */
+    /** État actuel de l'élément en cours, pour l'historique ; null s'il n'y a rien à garder. */
     private fun snapshot(): HistoryEntry? {
         val item = player.currentMediaItem ?: return null
         val meta = item.mediaMetadata
         val extras = meta.extras ?: return null
-        val key = extras.getString(PlaylistBuilder.EXTRA_EPISODE_KEY) ?: return null
+        val key = extras.getString(PlaylistBuilder.EXTRA_EPISODE_KEY) ?: return liveSnapshot(item)
         val position = player.currentPosition.coerceAtLeast(0)
         // Rien d'écouté (erreur, élément sauté tout de suite) : pas d'entrée.
         if (position < 1_000 && history.find(key) == null) return null
@@ -247,10 +310,54 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
+    /**
+     * Direct (ou émission reprise du direct) : station, adresse du flux et heure écoutée,
+     * pour y revenir plus tard. Une entrée par station et par émission.
+     */
+    private fun liveSnapshot(item: MediaItem): HistoryEntry? {
+        val meta = item.mediaMetadata
+        val extras = meta.extras ?: return null
+        val replayStation = extras.getString(PlaylistBuilder.EXTRA_REPLAY_STATION)
+        val source = extras.getString(PlaylistBuilder.EXTRA_LIVE_SOURCE)
+        val station = extras.getString(PlaylistBuilder.EXTRA_RF_STATION) ?: replayStation
+            ?: source?.let(NowPlaying::stationOfHls)
+        if (source == null && station == null) return null
+        if (playedOnItemMs < MIN_LIVE_LISTEN_MS) return null
+        val show = meta.title?.toString().orEmpty()
+        val artist = meta.artist?.toString().orEmpty()
+        val detail = when {
+            artist.startsWith("En direct · ") -> artist.removePrefix("En direct · ")
+            artist.isNotBlank() && artist != "En direct" -> artist
+            else -> "En direct"
+        }
+        return HistoryEntry(
+            key = "live:${station ?: source}:$show",
+            show = show,
+            episode = detail,
+            tile = meta.albumTitle?.toString().orEmpty(),
+            imageUrl = meta.artworkUri?.toString(),
+            audioUrl = source.orEmpty(),
+            lastPlayedAt = System.currentTimeMillis(),
+            kind = HistoryEntry.KIND_LIVE,
+            station = station,
+            wallClockMs = wallClock(),
+        )
+    }
+
+    /** Heure réellement écoutée : d'après l'horodatage du direct HLS, sinon maintenant. */
+    private fun wallClock(): Long {
+        val timeline = player.currentTimeline
+        if (!timeline.isEmpty && player.currentMediaItemIndex < timeline.windowCount) {
+            val window = timeline.getWindow(player.currentMediaItemIndex, androidx.media3.common.Timeline.Window())
+            if (window.windowStartTimeMs != C.TIME_UNSET) return window.windowStartTimeMs + player.currentPosition
+        }
+        return System.currentTimeMillis()
+    }
+
     /** Enregistre où en est l'épisode en cours (ou le dernier connu). */
     private fun saveProgress(finished: Boolean = false) {
         val entry = (snapshot() ?: lastSnapshot) ?: return
-        history.record(if (finished) entry.copy(finished = true) else entry)
+        history.record(if (finished && !entry.isLive) entry.copy(finished = true) else entry)
         ticksSinceSave = 0
     }
 
@@ -285,7 +392,8 @@ class PlaybackService : MediaSessionService() {
             var pausedMs = 0L
             while (isActive) {
                 delay(1_000)
-                // Historique : position de l'épisode en cours, enregistrée toutes les 10 s d'écoute.
+                // Historique : position de l'épisode (ou heure du direct) en cours, enregistrée toutes les 10 s d'écoute.
+                if (player.isPlaying) playedOnItemMs += 1_000
                 snapshot()?.let { lastSnapshot = it }
                 if (player.isPlaying && lastSnapshot != null && ++ticksSinceSave >= 10) saveProgress()
                 // Pause prolongée : l'enregistrement d'un direct est arrêté et ses fichiers supprimés
@@ -317,11 +425,12 @@ class PlaybackService : MediaSessionService() {
             if (!same) {
                 // Épisode précédent : dernier état connu, terminé s'il est allé jusqu'au bout.
                 lastSnapshot?.let { previous ->
-                    val done = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+                    val done = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && !previous.isLive
                     history.record(if (done) previous.copy(finished = true) else previous)
                 }
                 lastSnapshot = null
                 ticksSinceSave = 0
+                playedOnItemMs = 0
                 applySpeed()
                 resumeIfStarted(mediaItem)
                 elapsedOnItemMs = 0
@@ -341,7 +450,7 @@ class PlaybackService : MediaSessionService() {
             // Direct lu directement (sans enregistrement) : métadonnées ICY fournies par le lecteur, à l'heure.
             for (i in 0 until metadata.length()) {
                 val entry = metadata.get(i) as? androidx.media3.extractor.metadata.icy.IcyInfo ?: continue
-                val raw = String(entry.rawMetadata, Charsets.UTF_8).ifBlank { "StreamTitle='${entry.title.orEmpty()}';" }
+                val raw = NowPlaying.decodeIcy(entry.rawMetadata).ifBlank { "StreamTitle='${entry.title.orEmpty()}';" }
                 handleIcy(NowPlaying.parseIcy(raw), lagMs = 0)
             }
         }
@@ -633,6 +742,13 @@ class PlaybackService : MediaSessionService() {
         const val CMD_LIVE_SHIFT = "com.cgexcel.radioclic.LIVE_SHIFT"
         const val KEY_BEHIND_MS = "behindMs"
         const val KEY_TILE_JSON = "tile"
+
+        /** Direct de l'historique : reprise quelques secondes avant l'arrêt, sur une plage qui s'allonge jusqu'au direct. */
+        private const val LIVE_RESUME_REWIND_SEC = 5L
+        private const val LIVE_RESUME_SPAN_SEC = 12L * 3600
+
+        /** Écoute minimale d'un direct avant qu'il entre dans l'historique. */
+        private const val MIN_LIVE_LISTEN_MS = 5_000L
 
         /** Musique jouée pendant une publicité signalée : FIP, sans publicité. */
         private const val FILLER_URL = "https://stream.radiofrance.fr/fip/fip_hifi.m3u8?id=radiofrance"
