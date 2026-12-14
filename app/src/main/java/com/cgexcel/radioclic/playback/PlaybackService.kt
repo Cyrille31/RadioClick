@@ -272,6 +272,19 @@ class PlaybackService : MediaSessionService() {
         loadJob = scope.launch { playTile(tile) }
     }
 
+    /**
+     * Direct rattrapé en lecture accélérée : retour à la vitesse normale (on ne peut pas
+     * aller plus vite que le direct lui-même).
+     */
+    private fun catchUpReached() {
+        if (player.playbackParameters.speed == 1f || isEpisode(player.currentMediaItem)) return
+        if (!player.isCurrentMediaItemLive) return
+        val offset = player.currentLiveOffset
+        if (offset == C.TIME_UNSET || offset > CATCH_UP_EDGE_MS) return
+        player.setPlaybackSpeed(1f)
+        AppMessages.show(this, "Direct rattrapé : retour à la vitesse normale.")
+    }
+
     /** Vitesse choisie pour les podcasts ; les directs (et reprises du direct) restent à vitesse normale. */
     private fun applySpeed() {
         val speed = if (isEpisode(player.currentMediaItem)) {
@@ -394,6 +407,7 @@ class PlaybackService : MediaSessionService() {
                 delay(1_000)
                 // Historique : position de l'épisode (ou heure du direct) en cours, enregistrée toutes les 10 s d'écoute.
                 if (player.isPlaying) playedOnItemMs += 1_000
+                catchUpReached()
                 snapshot()?.let { lastSnapshot = it }
                 if (player.isPlaying && lastSnapshot != null && ++ticksSinceSave >= 10) saveProgress()
                 // Pause prolongée : l'enregistrement d'un direct est arrêté et ses fichiers supprimés
@@ -746,6 +760,9 @@ class PlaybackService : MediaSessionService() {
         /** Direct de l'historique : reprise quelques secondes avant l'arrêt, sur une plage qui s'allonge jusqu'au direct. */
         private const val LIVE_RESUME_REWIND_SEC = 5L
         private const val LIVE_RESUME_SPAN_SEC = 12L * 3600
+
+        /** Écart au direct (ms) en dessous duquel le rattrapage accéléré s'arrête (≈ position « en direct » des listes HLS). */
+        private const val CATCH_UP_EDGE_MS = 15_000L
 
         /** Écoute minimale d'un direct avant qu'il entre dans l'historique. */
         private const val MIN_LIVE_LISTEN_MS = 5_000L

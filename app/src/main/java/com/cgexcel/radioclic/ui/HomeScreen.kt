@@ -92,7 +92,10 @@ fun HomeScreen(vm: AppViewModel, config: AppConfig, snackbar: SnackbarHostState)
                 },
             )
         },
-        bottomBar = { MiniPlayer(playerState, vm.player, config.seekSeconds, onSpeedChange = vm::setPodcastSpeed) },
+        bottomBar = { MiniPlayer(playerState, vm.player, config.seekSeconds, onSpeedChange = { speed ->
+            // Podcast : vitesse mémorisée ; direct en retard : rattrapage seulement.
+            if (playerState.isEpisode) vm.setPodcastSpeed(speed) else vm.player.setLiveSpeed(speed)
+        }) },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         if (config.tiles.isEmpty()) {
