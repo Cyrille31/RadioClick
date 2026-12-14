@@ -48,6 +48,8 @@ data class PlayerUiState(
     /** Épisode de podcast (vitesse réglable, historique) plutôt qu'un direct. */
     val isEpisode: Boolean = false,
     val speed: Float = 1f,
+    /** En retard sur un direct (pause, reprise depuis l'historique, émission reprise du direct) : on peut accélérer pour le rattraper. */
+    val canCatchUp: Boolean = false,
 )
 
 /** Connexion de l'interface au service de lecture (MediaController). */
@@ -132,6 +134,12 @@ class PlayerConnection(context: Context) {
     fun applyPodcastSpeed(speed: Float) {
         val c = controller ?: return
         if (isEpisode(c)) c.setPlaybackSpeed(speed)
+        refresh()
+    }
+
+    /** Accélère pour rattraper le direct ; le service revient à 1× une fois le direct rejoint. */
+    fun setLiveSpeed(speed: Float) {
+        controller?.setPlaybackSpeed(speed)
         refresh()
     }
 
@@ -223,6 +231,9 @@ class PlayerConnection(context: Context) {
     private fun isEpisode(c: MediaController): Boolean =
         c.currentMediaItem?.mediaMetadata?.extras?.getString(PlaylistBuilder.EXTRA_EPISODE_KEY) != null
 
+    private fun isReplay(c: MediaController): Boolean =
+        c.currentMediaItem?.mediaMetadata?.extras?.getBoolean(PlaylistBuilder.EXTRA_REPLAY) == true
+
     /** Vrai direct (pas un créneau passé repris du direct). */
     private fun isRealLive(c: MediaController): Boolean =
         c.isCurrentMediaItemLive &&
@@ -236,7 +247,12 @@ class PlayerConnection(context: Context) {
         liveBehindMs + (pausedAtMs?.let { System.currentTimeMillis() - it } ?: 0)
 
     /** Suit le retard sur le direct : remis à zéro à chaque nouveau direct, augmenté pendant les pauses. */
+    /** Dernier passage dans [trackLive], pour réduire le retard pendant une lecture accélérée. */
+    private var lastTrackAtMs = 0L
+
     private fun trackLive(c: MediaController) {
+        val previousTrack = lastTrackAtMs
+        lastTrackAtMs = System.currentTimeMillis()
         val id = c.currentMediaItem?.mediaId
         if (!isRealLive(c) && !isTee(c)) {
             liveMediaId = null
@@ -252,6 +268,12 @@ class PlayerConnection(context: Context) {
         if (c.playWhenReady && pausedAtMs != null) {
             liveBehindMs += now - pausedAtMs!!
             pausedAtMs = null
+        }
+        // Lecture accélérée : le retard fond de (vitesse − 1) × temps écoulé.
+        val speed = c.playbackParameters.speed
+        if (c.isPlaying && speed > 1f && liveBehindMs > 0 && previousTrack > 0) {
+            val gained = ((speed - 1f) * (now - previousTrack).coerceIn(0, 2_000)).toLong()
+            liveBehindMs = (liveBehindMs - gained).coerceAtLeast(0)
         }
         if (isTee(c)) return
         val duration = c.duration.takeIf { it != androidx.media3.common.C.TIME_UNSET && it > 0 } ?: return
@@ -283,7 +305,17 @@ class PlayerConnection(context: Context) {
                 canShiftLive = isTee(c),
                 isEpisode = isEpisode(c),
                 speed = c.playbackParameters.speed,
+                canCatchUp = !isEpisode(c) && (
+                    isReplay(c) ||
+                        (isRealLive(c) && currentBehind() >= CATCH_UP_MIN_MS) ||
+                        (c.isCurrentMediaItemLive && c.playbackParameters.speed != 1f)
+                    ),
             )
         }
+    }
+
+    private companion object {
+        /** Retard à partir duquel on propose d'accélérer pour rattraper le direct. */
+        const val CATCH_UP_MIN_MS = 20_000L
     }
 }

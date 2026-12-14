@@ -194,12 +194,16 @@ private fun TimeBar(state: PlayerUiState, player: PlayerConnection, onSpeedChang
                 style = tabular,
                 modifier = Modifier.weight(1f),
             )
+            if (state.canCatchUp) {
+                SpeedChip(state.speed, onSpeedChange)
+                Spacer(Modifier.width(8.dp))
+            }
             if (behind >= 1_000) {
                 AssistChip(onClick = player::goLive, label = { Text("Revenir au direct") })
             }
         } else {
             Text(formatTime(shown.toLong()), style = tabular, modifier = Modifier.weight(1f))
-            if (state.isEpisode) {
+            if (state.isEpisode || state.canCatchUp) {
                 SpeedChip(state.speed, onSpeedChange)
                 Spacer(Modifier.width(12.dp))
             }
