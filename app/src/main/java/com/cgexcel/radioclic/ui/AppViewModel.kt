@@ -376,6 +376,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Supprime la tuile en cours de modification et quitte l'éditeur. */
+    fun deleteTileDraft() {
+        val original = tileDraftOriginal ?: return
+        deleteTile(original)
+        discardTileDraft()
+    }
+
     fun discardTileDraft() {
         tileDraft = null
         tileDraftOriginal = null

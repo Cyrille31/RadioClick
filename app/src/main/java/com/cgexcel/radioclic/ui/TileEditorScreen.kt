@@ -87,6 +87,7 @@ fun TileEditorScreen(vm: AppViewModel, snackbar: SnackbarHostState) {
         return
     }
     var confirmDiscard by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     var urlDialog by remember { mutableStateOf(false) }
 
     val tryLeave: () -> Unit = {
@@ -122,6 +123,11 @@ fun TileEditorScreen(vm: AppViewModel, snackbar: SnackbarHostState) {
                     }
                 },
                 actions = {
+                    if (!vm.tileDraftIsNew) {
+                        IconButton(onClick = { confirmDelete = true }) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Supprimer la tuile")
+                        }
+                    }
                     IconButton(onClick = { vm.saveTileDraft() }) {
                         Icon(Icons.Filled.Check, contentDescription = "Enregistrer")
                     }
@@ -301,6 +307,21 @@ fun TileEditorScreen(vm: AppViewModel, snackbar: SnackbarHostState) {
                 }
             }
         }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Supprimer la tuile ?") },
+            text = { Text("« ${tile.title} » sera définitivement supprimée.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    vm.deleteTileDraft()
+                }) { Text("Supprimer") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Annuler") } },
+        )
     }
 
     if (confirmDiscard) {
