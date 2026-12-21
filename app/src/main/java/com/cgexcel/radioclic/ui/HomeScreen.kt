@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cgexcel.radioclic.model.AppConfig
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.filled.Delete
 import sh.calvin.reorderable.rememberReorderableLazyGridState
 import sh.calvin.reorderable.ReorderableItem
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -133,6 +134,7 @@ fun HomeScreen(vm: AppViewModel, config: AppConfig, snackbar: SnackbarHostState)
         var tiles by remember { mutableStateOf(config.tiles) }
         LaunchedEffect(config.tiles) { tiles = config.tiles }
         var menuTileId by remember { mutableStateOf<String?>(null) }
+        var tileToDelete by remember { mutableStateOf<Tile?>(null) }
         var planningTile by remember { mutableStateOf<Tile?>(null) }
         var movedDuringDrag by remember { mutableStateOf(false) }
         val haptic = LocalHapticFeedback.current
@@ -155,6 +157,21 @@ fun HomeScreen(vm: AppViewModel, config: AppConfig, snackbar: SnackbarHostState)
                     planningTile = null
                     vm.play(tile, day)
                 },
+            )
+        }
+
+        tileToDelete?.let { tile ->
+            AlertDialog(
+                onDismissRequest = { tileToDelete = null },
+                title = { Text("Supprimer la tuile ?") },
+                text = { Text("« ${tile.title} » sera définitivement supprimée.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        vm.deleteTile(tile)
+                        tileToDelete = null
+                    }) { Text("Supprimer") }
+                },
+                dismissButton = { TextButton(onClick = { tileToDelete = null }) { Text("Annuler") } },
             )
         }
 
@@ -221,6 +238,14 @@ fun HomeScreen(vm: AppViewModel, config: AppConfig, snackbar: SnackbarHostState)
                                     menuTileId = null
                                     vm.navigate(Screen.Settings)
                                     vm.editTile(tile)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Supprimer") },
+                                leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                                onClick = {
+                                    menuTileId = null
+                                    tileToDelete = tile
                                 },
                             )
                         }
